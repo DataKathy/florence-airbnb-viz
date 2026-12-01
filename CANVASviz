@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #f8f9fa;
+      display: flex;
+      justify-content: center;
+      padding: 30px;
+      margin: 0;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 28px 32px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+      max-width: 780px;
+      width: 100%;
+    }
+
+    h2 {
+      margin: 0 0 6px 0;
+      font-size: 20px;
+      color: #1e293b;
+    }
+
+    p.subtitle {
+      margin: 0 0 14px 0;
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-bottom: 14px;
+      font-size: 12px;
+      color: #334155;
+      align-items: center;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #0f172a;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    canvas.dragging {
+      cursor: grabbing;
+    }
+
+    .controls {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      gap: 6px;
+      z-index: 10;
+    }
+
+    .controls button {
+      background: rgba(15, 23, 42, 0.85);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .controls button:hover {
+      background: rgba(30, 41, 59, 0.95);
+      border-color: rgba(248, 250, 252, 0.6);
+    }
+
+    .zoom-badge {
+      position: absolute;
+      bottom: 10px;
+      right: 12px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #cbd5e1;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      pointer-events: none;
+    }
+
+    .footer {
+      margin-top: 12px;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Spatial Density & Nightly Pricing Across Florence</h2>
+    <p class="subtitle" id="subtitle">Loading Florence_listings.csv from GitHub...</p>
+
+    <div class="legend">
+      <div class="legend-item"><span class="dot" style="background:#38bdf8;"></span> Budget (&lt; €150)</div>
+      <div class="legend-item"><span class="dot" style="background:#f59e0b;"></span> Mid-Range (€150–€299)</div>
+      <div class="legend-item"><span class="dot" style="background:#ef4444;"></span> Luxury (€300+)</div>
+      <div class="legend-item"><span class="dot" style="background:#ffffff; border: 1.5px solid #0f172a;"></span> Landmark Reference</div>
+    </div>
+
+    <div class="canvas-wrap">
+      <div class="controls">
+        <button id="zoomIn" title="Zoom In">+</button>
+        <button id="zoomOut" title="Zoom Out">&minus;</button>
+        <button id="resetView" title="Reset View">Reset</button>
+      </div>
+      <canvas id="mapCanvas" width="740" height="460"></canvas>
+      <div class="zoom-badge" id="zoomBadge">Scroll or use +/&minus; to zoom &middot; Drag to pan (1.0x)</div>
+    </div>
+
+    <div class="footer">
+      Note: Plots all priced listings within Florence's primary urban bounds (latitude 43.74°–43.81°, longitude 11.19°–11.31°) using HTML5 Canvas with custom zoom and pan controls.
+    </div>
+  </div>
+
+  <script>
+    const CSV_URL = "https://raw.githubusercontent.com/DataKathy/florence-airbnb-viz/refs/heads/main/Florence_listings.csv";
+
+    const W = 740;
+    const H = 460;
+    const pad = 28;
+    const minLat = 43.742, maxLat = 43.808;
+    const minLon = 11.195, maxLon = 11.310;
+
+    const canvas = document.getElementById("mapCanvas");
+    const ctx = canvas.getContext("2d");
+    const zoomBadge = document.getElementById("zoomBadge");
+
+    // High-DPI setup
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.scale(dpr, dpr);
+
+    // Viewport state
+    let scale = 1;
+    let offsetX = 0;
+    let offsetY = 0;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+
+    let projectedPoints = [];
+
+    function project(lat, lon) {
+      const x = pad + ((lon - minLon) / (maxLon - minLon)) * (W - pad * 2);
+      const y = H - pad - ((lat - minLat) / (maxLat - minLat)) * (H - pad * 2);
+      return { x, y };
+    }
+
+    const landmarks = [
+      { name: "Duomo", ...project(43.7731, 11.2560), dx: 8, dy: -6 },
+      { name: "Ponte Vecchio", ...project(43.7680, 11.2531), dx: -86, dy: 14 }
+    ];
+
+    function parseCSVLine(line) {
+      const result = [];
+      let current = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          result.push(current);
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current);
+      return result;
+    }
+
+    function clampOffsets() {
+      if (scale <= 1) {
+        scale = 1;
+        offsetX = 0;
+        offsetY = 0;
+        return;
+      }
+      const minX = W - W * scale;
+      const minY = H - H * scale;
+      offsetX = Math.min(0, Math.max(minX, offsetX));
+      offsetY = Math.min(0, Math.max(minY, offsetY));
+    }
+
+    function zoomAt(factor, cx, cy) {
+      const newScale = Math.min(12, Math.max(1, scale * factor));
+      const actualFactor = newScale / scale;
+      offsetX = cx - (cx - offsetX) * actualFactor;
+      offsetY = cy - (cy - offsetY) * actualFactor;
+      scale = newScale;
+      clampOffsets();
+      draw();
+    }
+
+    function draw() {
+      // Clear & background
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, W, H);
+
+      // Gridlines that scale & pan with the map
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < 6; i++) {
+        const gx = ((W / 6) * i) * scale + offsetX;
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, H);
+        ctx.stroke();
+      }
+      for (let i = 1; i < 4; i++) {
+        const gy = ((H / 4) * i) * scale + offsetY;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(W, gy);
+        ctx.stroke();
+      }
+
+      // Keep dots crisp and readable as you zoom in
+      const dotRadius = Math.min(3.5, 2.0 * Math.pow(scale, 0.22));
+
+      for (let i = 0; i < projectedPoints.length; i++) {
+        const p = projectedPoints[i];
+        const sx = p.x * scale + offsetX;
+        const sy = p.y * scale + offsetY;
+
+        // Skip points outside the current viewport for faster redraws
+        if (sx < -5 || sx > W + 5 || sy < -5 || sy > H + 5) continue;
+
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(sx, sy, dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw landmarks with crisp screen-space sizing
+      ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
+      landmarks.forEach(lm => {
+        const sx = lm.x * scale + offsetX;
+        const sy = lm.y * scale + offsetY;
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = "#0f172a";
+        ctx.stroke();
+
+        // Subtle dark outline behind text so labels stay sharp over bright clusters
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.strokeText(lm.name, sx + lm.dx, sy + lm.dy);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(lm.name, sx + lm.dx, sy + lm.dy);
+      });
+
+      zoomBadge.textContent = scale === 1
+        ? "Scroll or use +/\u2212 to zoom \u00B7 Drag to pan (1.0x)"
+        : `Zoom: ${scale.toFixed(1)}x \u00B7 Drag to pan`;
+    }
+
+    // Helper to map mouse position to logical canvas coordinates
+    function getCanvasCoords(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * W,
+        y: ((e.clientY - rect.top) / rect.height) * H
+      };
+    }
+
+    // Mouse wheel zoom centered on cursor
+    canvas.addEventListener("wheel", e => {
+      e.preventDefault();
+      const { x, y } = getCanvasCoords(e);
+      const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+      zoomAt(factor, x, y);
+    }, { passive: false });
+
+    // Double-click to zoom in
+    canvas.addEventListener("dblclick", e => {
+      const { x, y } = getCanvasCoords(e);
+      zoomAt(1.6, x, y);
+    });
+
+    // Click & drag to pan
+    canvas.addEventListener("mousedown", e => {
+      isDragging = true;
+      canvas.classList.add("dragging");
+      const { x, y } = getCanvasCoords(e);
+      dragStartX = x - offsetX;
+      dragStartY = y - offsetY;
+    });
+
+    window.addEventListener("mousemove", e => {
+      if (!isDragging) return;
+      const { x, y } = getCanvasCoords(e);
+      offsetX = x - dragStartX;
+      offsetY = y - dragStartY;
+      clampOffsets();
+      draw();
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (!isDragging) return;
+      isDragging = false;
+      canvas.classList.remove("dragging");
+    });
+
+    // Toolbar buttons
+    document.getElementById("zoomIn").addEventListener("click", () => zoomAt(1.4, W / 2, H / 2));
+    document.getElementById("zoomOut").addEventListener("click", () => zoomAt(1 / 1.4, W / 2, H / 2));
+    document.getElementById("resetView").addEventListener("click", () => {
+      scale = 1;
+      offsetX = 0;
+      offsetY = 0;
+      draw();
+    });
+
+    // Fetch & parse live CSV
+    fetch(CSV_URL)
+      .then(res => res.text())
+      .then(text => {
+        const lines = text.trim().split(/\r?\n/);
+        const headers = parseCSVLine(lines[0]);
+        const latIdx = headers.indexOf("latitude");
+        const lonIdx = headers.indexOf("longitude");
+        const priceIdx = headers.indexOf("price");
+
+        const rawPoints = [];
+        for (let i = 1; i < lines.length; i++) {
+          if (!lines[i]) continue;
+          const cols = parseCSVLine(lines[i]);
+          const lat = parseFloat(cols[latIdx]);
+          const lon = parseFloat(cols[lonIdx]);
+          const price = parseFloat(cols[priceIdx]);
+
+          if (!isNaN(lat) && !isNaN(lon) && !isNaN(price) && price > 0) {
+            rawPoints.push({ lat, lon, price });
+          }
+        }
+
+        document.getElementById("subtitle").textContent =
+          `Geographic dot-plot of ${rawPoints.length.toLocaleString()} priced listings colored by nightly price tier (Inside Airbnb)`;
+
+        // Sort so luxury listings render on top
+        rawPoints.sort((a, b) => a.price - b.price);
+
+        // Pre-project points inside urban bounds for fast interactive redraws
+        projectedPoints = rawPoints
+          .filter(p => p.lat >= minLat && p.lat <= maxLat && p.lon >= minLon && p.lon <= maxLon)
+          .map(p => {
+            const { x, y } = project(p.lat, p.lon);
+            const color = p.price < 150
+              ? "rgba(56, 189, 248, 0.45)"
+              : p.price < 300
+                ? "rgba(245, 158, 11, 0.50)"
+                : "rgba(239, 68, 68, 0.65)";
+            return { x, y, color };
+          });
+
+        draw();
+      })
+      .catch(err => {
+        document.getElementById("subtitle").textContent = "Error loading CSV: " + err.message;
+      });
+  </script>
+</body>
+</html>
