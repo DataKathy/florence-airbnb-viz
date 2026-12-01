@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #f8f9fa;
+      display: flex;
+      justify-content: center;
+      padding: 30px;
+      margin: 0;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 28px 32px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+      max-width: 780px;
+      width: 100%;
+    }
+
+    h2 {
+      margin: 0 0 6px 0;
+      font-size: 20px;
+      color: #1e293b;
+    }
+
+    p.subtitle {
+      margin: 0 0 20px 0;
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    .grid-line { stroke: #e2e8f0; stroke-width: 1; }
+    .axis-label { fill: #64748b; font-size: 12px; text-anchor: middle; }
+    .district-label { fill: #1e293b; font-size: 13px; font-weight: 600; text-anchor: end; }
+    .count-label { fill: #94a3b8; font-size: 11px; text-anchor: end; }
+    .value-label { fill: #1e293b; font-size: 13px; font-weight: 700; }
+
+    .bar-highlight { fill: #c85a32; transition: opacity 0.2s; }
+    .bar-standard { fill: #64748b; transition: opacity 0.2s; }
+    .bar-highlight:hover, .bar-standard:hover { opacity: 0.8; }
+
+    .median-line { stroke: #0f172a; stroke-width: 1.5; stroke-dasharray: 5, 4; }
+    .median-tag { fill: #0f172a; font-size: 11px; font-weight: 600; text-anchor: middle; }
+
+    .footer {
+      margin-top: 12px;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+	p.subtitle {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+#chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>The "Centro Storico Premium" in Florence Airbnb Pricing</h2>
+    <p class="subtitle" id="subtitle">Loading Florence_listings.csv from GitHub...</p>
+
+    <!-- Pure SVG Chart Container -->
+<svg id="chart" viewBox="0 8 740 305"></svg>
+
+    <div class="footer">
+      Note: Median price is used instead of mean to prevent extreme luxury outliers (up to €17,430/night) from skewing district comparisons.
+    </div>
+  </div>
+
+  <script>
+    const CSV_URL = "https://raw.githubusercontent.com/DataKathy/florence-airbnb-viz/refs/heads/main/Florence_listings.csv";
+
+    // Safely parse a CSV line (handles commas inside quoted listing names)
+    function parseCSVLine(line) {
+      const result = [];
+      let current = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          result.push(current);
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current);
+      return result;
+    }
+
+    function getMedian(arr) {
+      const sorted = [...arr].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 !== 0
+        ? sorted[mid]
+        : (sorted[mid - 1] + sorted[mid]) / 2;
+    }
+
+    fetch(CSV_URL)
+      .then(res => res.text())
+      .then(text => {
+        const lines = text.trim().split(/\r?\n/);
+        const headers = parseCSVLine(lines[0]);
+        const nbIdx = headers.indexOf("neighbourhood");
+        const priceIdx = headers.indexOf("price");
+
+        const districtMap = {};
+        const allPrices = [];
+        let totalListings = 0;
+
+        for (let i = 1; i < lines.length; i++) {
+          if (!lines[i]) continue;
+          const cols = parseCSVLine(lines[i]);
+          const nb = cols[nbIdx];
+          const price = parseFloat(cols[priceIdx]);
+          if (!nb) continue;
+
+          if (!districtMap[nb]) {
+            districtMap[nb] = { count: 0, prices: [] };
+          }
+          districtMap[nb].count++;
+          totalListings++;
+
+          if (!isNaN(price) && price > 0) {
+            districtMap[nb].prices.push(price);
+            allPrices.push(price);
+          }
+        }
+
+        const cityMedian = Math.round(getMedian(allPrices));
+        const districts = Object.entries(districtMap)
+          .map(([name, d]) => ({
+            name,
+            count: d.count,
+            pct: ((d.count / totalListings) * 100).toFixed(1),
+            median: Math.round(getMedian(d.prices))
+          }))
+          .sort((a, b) => b.median - a.median);
+
+        document.getElementById("subtitle").textContent =
+          `Median nightly price (€) by district across ${allPrices.length.toLocaleString()} priced listings (Inside Airbnb)`;
+
+        drawSVG(districts, cityMedian);
+      })
+      .catch(err => {
+        document.getElementById("subtitle").textContent = "Error loading CSV: " + err.message;
+      });
+
+    function drawSVG(districts, cityMedian) {
+      const svg = document.getElementById("chart");
+      const startX = 170;
+      const scale = 2; // €1 = 2px
+      let html = "";
+
+      // Gridlines & X-Axis Labels (€0 to €250)
+      for (let eur = 0; eur <= 250; eur += 50) {
+        const x = startX + eur * scale;
+        html += `<line x1="${x}" y1="30" x2="${x}" y2="285" class="grid-line" />`;
+        html += `<text x="${x}" y="305" class="axis-label">€${eur}</text>`;
+      }
+
+      // Horizontal Bars
+      districts.forEach((d, idx) => {
+        const y = 42 + idx * 50;
+        const barWidth = d.median * scale;
+        const barClass = d.name === "Centro Storico" ? "bar-highlight" : "bar-standard";
+
+        html += `<text x="${startX - 12}" y="${y + 18}" class="district-label">${d.name}</text>`;
+        html += `<text x="${startX - 12}" y="${y + 33}" class="count-label">${d.count.toLocaleString()} listings (${d.pct}%)</text>`;
+        html += `<rect x="${startX}" y="${y}" width="${barWidth}" height="36" rx="4" ry="4" class="${barClass}" />`;
+        html += `<text x="${startX + barWidth + 10}" y="${y + 23}" class="value-label">€${d.median}</text>`;
+      });
+
+      // Citywide Median Reference Line
+      const medX = startX + cityMedian * scale;
+      html += `<line x1="${medX}" y1="28" x2="${medX}" y2="285" class="median-line" />`;
+      html += `<text x="${medX}" y="20" class="median-tag">Citywide Median: €${cityMedian}</text>`;
+
+      svg.innerHTML = html;
+    }
+  </script>
+</body>
+</html>
