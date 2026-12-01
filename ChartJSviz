@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #f8f9fa;
+      display: flex;
+      justify-content: center;
+      padding: 30px;
+      margin: 0;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 28px 32px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+      max-width: 780px;
+      width: 100%;
+    }
+
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    h2 {
+      margin: 0 0 6px 0;
+      font-size: 20px;
+      color: #1e293b;
+    }
+
+    p.subtitle {
+      margin: 0;
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    .toggle-group {
+      display: inline-flex;
+      background: #f1f5f9;
+      border-radius: 8px;
+      padding: 3px;
+      border: 1px solid #e2e8f0;
+    }
+
+    .toggle-btn {
+      border: none;
+      background: transparent;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .toggle-btn.active {
+      background: #ffffff;
+      color: #0f172a;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .chart-box {
+      position: relative;
+      height: 360px;
+      width: 100%;
+    }
+
+    .footer {
+      margin-top: 14px;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header-row">
+      <div>
+        <h2>Host Commercialization Across Florence Districts</h2>
+        <p class="subtitle" id="subtitle">Loading Florence_listings.csv from GitHub...</p>
+      </div>
+      <div class="toggle-group">
+        <button class="toggle-btn active" id="btnPct">Share (%)</button>
+        <button class="toggle-btn" id="btnCount">Listing Count</button>
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <canvas id="hostChart"></canvas>
+    </div>
+
+    <div class="footer">
+      Tip: Click any tier in the legend above to filter it out, or toggle between Share (%) and Listing Count. Source: Inside Airbnb (calculated_host_listings_count).
+    </div>
+  </div>
+
+  <script>
+    const CSV_URL = "https://raw.githubusercontent.com/DataKathy/florence-airbnb-viz/refs/heads/main/Florence_listings.csv";
+
+    const TIERS = [
+      { key: "t1", label: "1 Listing (Individual)", color: "#94a3b8" },
+      { key: "t2", label: "2–5 Listings (Small Host)", color: "#60a5fa" },
+      { key: "t3", label: "6–20 Listings (Commercial)", color: "#f59e0b" },
+      { key: "t4", label: "21+ Listings (Mega-Host)", color: "#c85a32" }
+    ];
+
+    let chartInstance = null;
+    let districtOrder = [];
+    let countsByTier = { t1: [], t2: [], t3: [], t4: [] };
+    let pctsByTier = { t1: [], t2: [], t3: [], t4: [] };
+    let currentMode = "pct";
+
+    function parseCSVLine(line) {
+      const result = [];
+      let current = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          result.push(current);
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current);
+      return result;
+    }
+
+    function getTierKey(hostCount) {
+      if (hostCount <= 1) return "t1";
+      if (hostCount <= 5) return "t2";
+      if (hostCount <= 20) return "t3";
+      return "t4";
+    }
+
+    function renderChart(mode) {
+      currentMode = mode;
+      const isPct = mode === "pct";
+      const dataSource = isPct ? pctsByTier : countsByTier;
+
+      const datasets = TIERS.map(t => ({
+        label: t.label,
+        data: dataSource[t.key],
+        backgroundColor: t.color,
+        borderRadius: 3,
+        borderSkipped: false
+      }));
+
+      if (chartInstance) {
+        chartInstance.destroy();
+      }
+
+      const ctx = document.getElementById("hostChart").getContext("2d");
+      chartInstance = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: districtOrder,
+          datasets: datasets
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: "top",
+              align: "start",
+              labels: {
+                boxWidth: 12,
+                boxHeight: 12,
+                padding: 14,
+                font: { size: 12 },
+                color: "#334155"
+              }
+            },
+            tooltip: {
+              callbacks: {
+                label: function(context) {
+                  const idx = context.dataIndex;
+                  const tierKey = TIERS[context.datasetIndex].key;
+                  const count = countsByTier[tierKey][idx].toLocaleString();
+                  const pct = pctsByTier[tierKey][idx].toFixed(1);
+                  return ` ${context.dataset.label}: ${pct}% (${count} listings)`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              stacked: true,
+              max: isPct ? 100 : undefined,
+              grid: { color: "#e2e8f0" },
+              ticks: {
+                color: "#64748b",
+                font: { size: 12 },
+                callback: val => isPct ? val + "%" : val.toLocaleString()
+              }
+            },
+            y: {
+              stacked: true,
+              grid: { display: false },
+              ticks: {
+                color: "#1e293b",
+                font: { size: 13, weight: "600" }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    document.getElementById("btnPct").addEventListener("click", () => {
+      document.getElementById("btnPct").classList.add("active");
+      document.getElementById("btnCount").classList.remove("active");
+      renderChart("pct");
+    });
+
+    document.getElementById("btnCount").addEventListener("click", () => {
+      document.getElementById("btnCount").classList.add("active");
+      document.getElementById("btnPct").classList.remove("active");
+      renderChart("count");
+    });
+
+    fetch(CSV_URL)
+      .then(res => res.text())
+      .then(text => {
+        const lines = text.trim().split(/\r?\n/);
+        const headers = parseCSVLine(lines[0]);
+        const nbIdx = headers.indexOf("neighbourhood");
+        const hostIdx = headers.indexOf("calculated_host_listings_count");
+
+        const map = {};
+        let totalListings = 0;
+        let multiHostListings = 0;
+
+        for (let i = 1; i < lines.length; i++) {
+          if (!lines[i]) continue;
+          const cols = parseCSVLine(lines[i]);
+          const nb = cols[nbIdx];
+          const hostCount = parseInt(cols[hostIdx], 10);
+          if (!nb || isNaN(hostCount)) continue;
+
+          if (!map[nb]) map[nb] = { t1: 0, t2: 0, t3: 0, t4: 0, total: 0 };
+          const tier = getTierKey(hostCount);
+          map[nb][tier]++;
+          map[nb].total++;
+          totalListings++;
+          if (hostCount > 1) multiHostListings++;
+        }
+
+        // Sort districts by total listings descending
+        const sorted = Object.entries(map).sort((a, b) => b[1].total - a[1].total);
+        districtOrder = sorted.map(([name]) => name);
+
+        sorted.forEach(([, d]) => {
+          TIERS.forEach(t => {
+            countsByTier[t.key].push(d[t.key]);
+            pctsByTier[t.key].push((d[t.key] / d.total) * 100);
+          });
+        });
+
+        const multiPct = ((multiHostListings / totalListings) * 100).toFixed(1);
+        document.getElementById("subtitle").textContent =
+          `${multiPct}% of Florence's ${totalListings.toLocaleString()} listings are operated by multi-listing hosts (Inside Airbnb)`;
+
+        renderChart("pct");
+      })
+      .catch(err => {
+        document.getElementById("subtitle").textContent = "Error loading CSV: " + err.message;
+      });
+  </script>
+</body>
+</html>
